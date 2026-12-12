@@ -1,0 +1,37 @@
+{
+  "k": 10,
+  "n_eval_users": 235,
+  "n_train_events": 10274,
+  "n_test_events": 2569,
+  "split_cutoff": "2026-11-18T06:48:09.525774",
+  "models": {
+    "popular": {
+      "precision_at_10": 0.0396,
+      "recall_at_10": 0.2045,
+      "ndcg_at_10": 0.1363,
+      "coverage": 0.0325
+    },
+    "cf": {
+      "precision_at_10": 0.0519,
+      "recall_at_10": 0.2567,
+      "ndcg_at_10": 0.1822,
+      "coverage": 0.445
+    },
+    "cbf": {
+      "precision_at_10": 0.0336,
+      "recall_at_10": 0.1572,
+      "ndcg_at_10": 0.1083,
+      "coverage": 0.8575
+    },
+    "hybrid": {
+      "precision_at_10": 0.0528,
+      "recall_at_10": 0.2556,
+      "ndcg_at_10": 0.1851,
+      "coverage": 0.735
+    }
+  },
+  "generated_at": "2026-12-12T08:10:08.207515",
+  "n_users": 300,
+  "n_products": 400,
+  "n_events": 12843
+}

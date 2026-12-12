@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hybrid Recommender Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+<header class="bg-indigo-700 text-white px-6 py-4 flex items-center justify-between">
+  <div><h1 class="text-xl font-bold">🛍️ Hybrid Recommender</h1><p class="text-xs text-indigo-200">Collaborative + content-based, with live profile updates</p></div>
+  <span id="status" class="text-xs bg-indigo-900 rounded px-2 py-1">connecting…</span>
+</header>
+<main class="grid lg:grid-cols-[280px_1fr] gap-4 p-4 max-w-7xl mx-auto">
+  <aside class="bg-white rounded-xl shadow p-3 h-fit">
+    <h2 class="font-semibold mb-2">Users</h2>
+    <input id="usearch" placeholder="Search users…" class="w-full border rounded px-2 py-1 text-sm mb-2">
+    <ul id="users" class="max-h-[70vh] overflow-y-auto text-sm divide-y"></ul>
+  </aside>
+  <section class="space-y-4 min-w-0">
+    <div id="toast" class="hidden fixed top-4 right-4 bg-emerald-600 text-white text-sm px-4 py-2 rounded shadow z-50"></div>
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="font-semibold mb-2">Profile & history analysis</h2>
+      <div id="profile" class="text-sm text-slate-500">Select a user to begin.</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <h2 class="font-semibold">Recommendations</h2>
+        <select id="strategy" class="border rounded text-sm px-1 py-0.5">
+          <option value="hybrid">Hybrid</option><option value="cf">Collaborative</option>
+          <option value="cbf">Content-based</option><option value="popular">Popularity</option></select>
+        <span id="modebadge" class="text-xs rounded bg-indigo-100 text-indigo-700 px-2 py-0.5"></span>
+      </div>
+      <div id="recs" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+    </div>
+    <div id="similarBox" class="bg-white rounded-xl shadow p-4 hidden">
+      <h2 class="font-semibold mb-2" id="similarTitle">Similar items</h2>
+      <div id="similar" class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="font-semibold mb-2">Catalog (simulate events)</h2>
+      <div class="flex gap-2 mb-3"><input id="csearch" placeholder="Search products…" class="border rounded px-2 py-1 text-sm flex-1">
+        <button id="cgo" class="bg-indigo-600 text-white text-sm rounded px-3">Search</button></div>
+      <div id="catalog" class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4"><h2 class="font-semibold mb-2">Offline evaluation (temporal split)</h2><div id="metrics" class="text-sm overflow-x-auto"></div></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let uid = null;
+const api = async (path, opts) => { const r = await fetch('/api/v1' + path, opts); if (!r.ok) throw new Error(path + ' → ' + r.status); return r.json(); };
+const toast = m => { const t = $('toast'); t.textContent = m; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 2200); };
+
+function card(p, extra = '') {
+  const reasons = (p.reasons || []).map(r => `<li>• ${esc(r)}</li>`).join('');
+  const score = p.score !== undefined ? `<div class="h-1.5 bg-slate-100 rounded mt-2"><div class="h-1.5 bg-indigo-500 rounded" style="width:${Math.round(p.score*100)}%"></div></div>
+    <div class="text-[10px] text-slate-400">score ${p.score} · CF ${p.cf_score} · CBF ${p.cbf_score}</div>` : '';
+  const sim = p.similarity !== undefined ? `<div class="text-[10px] text-slate-400">similarity ${p.similarity}</div>` : '';
+  return `<div class="border rounded-lg p-3 flex flex-col text-sm">
+    <div class="font-medium leading-tight">${esc(p.name)}</div>
+    <div class="text-xs text-slate-500">${esc(p.category)} · ${esc(p.brand)} · <b>$${p.price.toFixed(2)}</b> <span class="bg-slate-100 rounded px-1">${esc(p.price_tier)}</span></div>
+    <ul class="text-xs text-emerald-700 mt-1">${reasons}</ul>${score}${sim}
+    <div class="flex gap-1 mt-2 pt-2 text-xs">
+      <button data-e="view" data-p="${p.product_id}" class="ev border rounded px-2 py-0.5 hover:bg-slate-100">👁 View</button>
+      <button data-e="cart" data-p="${p.product_id}" class="ev border rounded px-2 py-0.5 hover:bg-amber-100">🛒 Cart</button>
+      <button data-e="purchase" data-p="${p.product_id}" class="ev border rounded px-2 py-0.5 hover:bg-emerald-100">💳 Buy</button>
+      <button data-s="${p.product_id}" data-n="${esc(p.name)}" class="sim border rounded px-2 py-0.5 hover:bg-indigo-100 ml-auto">Similar</button>
+    </div></div>${extra}`;
+}
+
+async function loadUsers() {
+  const users = await api('/users?limit=500&search=' + encodeURIComponent($('usearch').value));
+  $('users').innerHTML = users.map(u => `<li data-id="${u.id}" class="u cursor-pointer px-2 py-1.5 hover:bg-indigo-50 ${u.id===uid?'bg-indigo-100':''}">
+    <b>${esc(u.name)}</b> <span class="text-xs ${u.n_events?'text-slate-400':'text-rose-500'}">${u.n_events?u.n_events+' events':'cold start'}</span>
+    <div class="text-xs text-slate-500">${esc(u.segment)}</div></li>`).join('');
+}
+
+async function loadProfile() {
+  const h = await api(`/users/${uid}/history-analysis`);
+  const bars = h.top_categories.map(c => `<div class="flex items-center gap-2 text-xs"><span class="w-32 truncate">${esc(c.category)}</span>
+    <div class="flex-1 h-2 bg-slate-100 rounded"><div class="h-2 bg-indigo-500 rounded" style="width:${c.share*100}%"></div></div><span>${Math.round(c.share*100)}%</span></div>`).join('');
+  const recent = h.recent_activity.map(a => `<li>${esc(a.event_type)} — ${esc(a.name)} <span class="text-slate-400">${esc(a.timestamp.slice(0,16).replace('T',' '))}</span></li>`).join('');
+  const ec = h.event_counts;
+  $('profile').innerHTML = `<div class="font-medium">${esc(h.name)} <span class="text-slate-400 font-normal">· ${esc(h.segment)}</span></div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 my-2 text-center">
+      ${[['Events',h.total_events],['Views',ec.view],['Carts',ec.cart],['Purchases',ec.purchase]].map(([k,v])=>`<div class="bg-slate-50 rounded p-2"><div class="text-lg font-bold text-indigo-700">${v}</div><div class="text-xs text-slate-500">${k}</div></div>`).join('')}</div>
+    <div class="grid md:grid-cols-2 gap-4"><div><div class="text-xs font-semibold mb-1">Category affinity (decayed)</div>${bars || '<i class="text-slate-400 text-xs">No history yet</i>'}
+      <div class="text-xs mt-2">Avg price <b>$${h.avg_price}</b> · tier <b>${esc(h.preferred_price_tier || '—')}</b> · brands: ${h.top_brands.map(b=>esc(b.brand)).join(', ') || '—'}</div></div>
+      <div><div class="text-xs font-semibold mb-1">Recent activity</div><ul class="text-xs space-y-0.5">${recent || '<i class="text-slate-400">None</i>'}</ul></div></div>`;
+}
+
+async function loadRecs() {
+  const r = await api(`/recommendations/${uid}?k=9&strategy=${$('strategy').value}`);
+  $('modebadge').textContent = `mode: ${r.mode} · α(CF)=${r.alpha} · ${r.n_events} events`;
+  $('recs').innerHTML = r.items.map(p => card(p)).join('');
+}
+
+const refresh = async () => { await Promise.all([loadProfile(), loadRecs()]); loadUsers(); };
+async function selectUser(id) { uid = id; await refresh(); }
+
+async function loadCatalog() {
+  const items = await api('/products?limit=12&search=' + encodeURIComponent($('csearch').value));
+  $('catalog').innerHTML = items.map(p => card(p)).join('');
+}
+async function loadMetrics() {
+  try {
+    const m = await api('/metrics');
+    const rows = Object.entries(m.models).map(([k, v]) => `<tr class="${k==='hybrid'?'font-semibold bg-indigo-50':''}"><td class="py-1 pr-4 capitalize">${k}</td>
+      <td class="pr-4">${v.precision_at_10}</td><td class="pr-4">${v.recall_at_10}</td><td class="pr-4">${v.ndcg_at_10}</td><td>${v.coverage}</td></tr>`).join('');
+    $('metrics').innerHTML = `<table><thead class="text-left text-xs text-slate-500"><tr><th class="pr-4">Model</th><th class="pr-4">Precision@10</th><th class="pr-4">Recall@10</th><th class="pr-4">NDCG@10</th><th>Coverage</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="text-xs text-slate-400 mt-2">${m.n_eval_users} eval users · ${m.n_train_events} train / ${m.n_test_events} test events · cutoff ${esc(m.split_cutoff.slice(0,10))}</p>`;
+  } catch (e) { $('metrics').textContent = 'Metrics unavailable'; }
+}
+
+document.addEventListener('click', async e => {
+  const u = e.target.closest('.u'); if (u) return selectUser(+u.dataset.id);
+  const ev = e.target.closest('.ev');
+  if (ev) {
+    if (!uid) return toast('Select a user first');
+    const r = await api('/events', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: uid, product_id: +ev.dataset.p, event_type: ev.dataset.e }) });
+    toast(`Recorded ${ev.dataset.e} · profile now ${r.n_events} events (${r.mode})`); return refresh();
+  }
+  const s = e.target.closest('.sim');
+  if (s) {
+    const items = await api(`/items/${s.dataset.s}/similar?k=4`);
+    $('similarTitle').textContent = 'Similar to: ' + s.dataset.n; $('similarBox').classList.remove('hidden');
+    $('similar').innerHTML = items.map(p => card(p)).join(''); $('similarBox').scrollIntoView({ behavior: 'smooth' });
+  }
+});
+$('strategy').onchange = () => uid && loadRecs();
+$('cgo').onclick = loadCatalog;
+$('usearch').oninput = loadUsers;
+(async () => {
+  try { await api('/health'); $('status').textContent = 'API online'; await Promise.all([loadUsers(), loadCatalog(), loadMetrics()]); }
+  catch (e) { $('status').textContent = 'API offline'; }
+})();
+</script>
+</body>
+</html>
